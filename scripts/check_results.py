@@ -43,6 +43,23 @@ def main():
                   ("oscillator_MHz", "output_MHz", "division_ratio")), deck)
             # Allow for independent rounding of the printed HSPICE measurements.
             check(math.isclose(osc / out, ratio, rel_tol=1e-4), deck)
+        check(all(abs(float(x["division_ratio"]) - 32) < 0.05 for x in points),
+              f"Check archived divide-by-32 readings in {corner}")
+        check(all(float(x["output_MHz"]) < 50 for x in points), f"OUT limit in {corner}")
+        b_rates = [float(x["oscillator_MHz"]) for x in points[1:4]]
+        check(b_rates[0] > b_rates[1] > b_rates[2], f"RO B load ordering in {corner}")
+        if corner == "TT":
+            ref = float(points[0]["oscillator_MHz"])
+            errors = [f / (ref * target) - 1 for f, target in zip(b_rates, (0.50, 0.33, 0.25))]
+            check(all(abs(error) <= 0.25 for error in errors), "RO B target tolerance")
+            print("TT   RO B errors vs targets " + ", ".join(f"{e:+.1%}" for e in errors))
+        deck5 = f"tb5_{corner}_meas.cir"
+        check(values[deck5, "sel2_input_after"] < 0.9 and
+              all(values[deck5, f"sel{i}_{when}"] > 0.9
+                  for i in (1, 2) for when in ("before", "after")), f"Select retention in {corner}")
+        check(values[deck5, "shutdown_swing"] < 1e-6 and
+              math.isclose(values[deck5, "freq_before_mhz"], values[deck5, "freq_after_mhz"],
+                           rel_tol=1e-4), f"Check archived restart in {corner}")
         timings = [x for x in edges if x["corner"] == corner]
         check([x["edge"] for x in timings] == ["rise", "fall"], corner)
         for x in timings:

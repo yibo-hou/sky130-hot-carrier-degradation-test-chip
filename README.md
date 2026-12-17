@@ -1,66 +1,82 @@
-# SKY130 ring oscillator test chip
+# CMOS Test Chip for Hot-Carrier Degradation Characterization in SKY130
 
-[Team report](docs/project-report.pdf) · [Design notes](docs/design.md) · [Measurement data](results/measurements.csv)
+**ECE 482 · Digital IC Design · University of Illinois Urbana-Champaign · Fall 2026 · Team 17**
 
-How much can a capacitor change a transistor’s switching conditions? We designed a **130 nm CMOS test chip** with three 25-stage ring oscillators to study switching frequency, capacitive loading, and input slew as factors in hot-carrier degradation.
+[Team report](docs/project-report.pdf) · [Input and control](docs/control.md) · [Oscillators](docs/design.md) · [Readout](docs/readout.md) · [Physical design](docs/layout.md) · [Verification](docs/verification.md)
 
-In post-layout simulation, the reference oscillator ran at **742.04 MHz** at the typical process corner. A second ring provided three programmable frequencies. In the third ring, alternating capacitor banks produced a **28.75× difference in rise time** between two nodes oscillating at the same frequency.
+We designed a 130 nm CMOS test chip to explore how switching rate, capacitive load and input slew affect the electrical conditions associated with hot-carrier degradation. Three ring oscillators share a programmable control circuit and a single output pad. The chip can keep all three rings running while the external readout is idle.
 
-![Annotated chip floorplan showing the three oscillators, capacitor array, control logic and output path](docs/figures/floorplan.png)
+Our team captured the schematics and laid out the chip in Cadence Virtuoso, extracted parasitics with Quantus and simulated the integrated circuit in PrimeSim HSPICE. At the typical corner, the reference ring reached **742.04 MHz**, the slow and fast taps in RO C differed by **28.75× in rise time**, and the readout delivered **23.19 MHz into 25 pF** with RO A selected. These are post-layout simulation results. Measuring degradation itself would require a controlled stress interval and before-and-after measurements.
 
-*Team project · ECE 482 Digital IC Design · University of Illinois Urbana-Champaign · Fall 2026*
+![Architecture from seven 3.3 V inputs through two register banks, three oscillators and a shared divided output](docs/figures/architecture.svg)
 
-## Three experiments on one chip
+## How the chip works
 
-Each ring uses an enable NAND gate and 24 inverters. A dedicated 1.8 V stress rail supplies the rings. The control path translates 3.3 V inputs to the 1.8 V core domain and captures settings in strobe-controlled registers.
+### 1 · Receive and store seven external signals
 
-| Ring | What changes | What we observed at TT |
+Each pad drives two 3.3 V thick-oxide inverters. The second inverter doubles the drive width. A separate receiver runs from 1.8 V and uses a thick-oxide input stage followed by a core inverter. This keeps the full pad voltage away from the thin-oxide gates.
+
+Five positive-edge D flip-flops hold the settings. Each cell uses complementary transmission gates to alternate between sampling and feedback. **Strobe 1** captures the shared enable and the two RO B load bits. **Strobe 2** independently captures the two output-select bits. The separation lets the chip stop and restart oscillation without reprogramming the readout.
+
+[Input schematics, transistor sizes, DFF operation and write timing →](docs/control.md)
+
+### 2 · Create three switching conditions
+
+Each loop contains a NAND2 enable gate and 24 inverters on a dedicated 1.8 V stress supply. The common stage count makes load placement the key difference between the rings.
+
+| Ring | Circuit choice | What it lets us compare |
 | --- | --- | --- |
-| **A · Reference** | Each stage drives the next gate and local wiring. | 742.04 MHz, 1.06% below the 750 MHz target |
-| **B · Programmable load** | Transmission gates select one or both capacitor branches at every stage. | 299.22, 234.57, and 187.33 MHz as load increases |
-| **C · Alternating load** | Twelve banks of twelve parallel VPP capacitors load alternate inverter outputs. | Both taps run at 22.50 MHz, with very different edge times |
+| **A · Reference** | Short local connections in one 50.87 µm row | Baseline speed with no intentional shunt capacitor |
+| **B · Programmable** | Two transmission gates per stage select a series string, a parallel pair or both | Three operating frequencies with the same gate sizes |
+| **C · Alternating** | Twelve banks of twelve capacitors load alternate inverter outputs | Two edges with the same repetition rate and different transition times |
 
-A 4:1 multiplexer selects a ring or a grounded idle input. Five toggle stages divide the selected frequency by 32. A four-stage tapered buffer then drives the 25 pF output load.
+![RO C fast and loaded taps at the typical process corner](docs/figures/ro-c-tt.png)
 
-## Why five divider stages?
+At TT the fast tap rises in 139 ps and the loaded tap takes 4.01 ns. The falling edges take 84.6 ps and 2.42 ns. Both nodes complete a cycle in about 44.4 ns. [See the capacitor connections, edge measurements and RO B target errors →](docs/design.md)
 
-At the fast corner, RO A reached **1,000.4 MHz**. Four stages would have produced about 62.5 MHz, above the 50 MHz output limit. Five stages brought the simulated output to **31.27 MHz**.
+### 3 · Select one oscillator and divide its frequency
 
-| Selected signal | SS (MHz) | TT (MHz) | FF (MHz) | TT output after division (MHz) |
-| --- | ---: | ---: | ---: | ---: |
-| RO A | 516.03 | 742.04 | 1,000.40 | 23.193 |
-| RO B · `01` | 211.11 | 299.22 | 399.80 | 9.349 |
-| RO B · `10` | 168.01 | 234.57 | 309.71 | 7.335 |
-| RO B · `11` | 134.50 | 187.33 | 246.94 | 5.855 |
-| RO C · fast tap | 16.44 | 22.50 | 28.15 | 0.703 |
+A dedicated inverter on each ring drives a static CMOS 4:1 multiplexer. Three NAND-based 2:1 cells select ground, A, B or C. Grounding the divider input stops downstream clock activity while the rings continue to run.
 
-SS, TT, and FF denote slow, typical, and fast transistor corners. The RO B codes are ordered `a1 a0`. [View all 15 frequency comparisons](results/frequencies.csv).
+The readout limit is 50 MHz. With RO A at 1,000.4 MHz in the fast corner, dividing by 16 would leave 62.53 MHz. **Five toggle flip-flops** divide by 32 and bring the simulated maximum to **31.27 MHz**. The first four stages use their complemented outputs for both feedback and the next clock.
 
-## Same frequency, different edges
+### 4 · Drive the external load
 
-RO C makes it possible to compare two input transitions without changing the number of switching cycles. At TT, the fast tap rose in **139 ps** and the loaded tap rose in **4.01 ns**. The corresponding fall times were **84.6 ps** and **2.42 ns**. The slow-to-fast ratios were **28.75×** on rising edges and **28.63×** on falling edges, measured between 10% and 90% of the supply.
+The last divider Q drives four inverters sized **1×, 4×, 16× and 64×**. The first presents a small gate load to the divider. The last uses 16 parallel devices per polarity, giving 26.88 µm of NMOS width and 67.20 µm of PMOS width. Four inversions preserve polarity at the 1.8 V output.
 
-![HSPICE waveforms of the fast and capacitor-loaded RO C nodes with annotated rise and fall times](docs/figures/ro-c-tt.png)
+![Progressive sizing of the four output inverters](docs/figures/output-taper.png)
 
-## Layout and power
+At TT, selecting idle while the rings remained enabled reduced total simulated power from **5.0912 to 2.9299 mW**. Charging the 25 pF load at 23.19 MHz accounts for an estimated 1.88 mW of the 2.16 mW difference. [Follow the MUX logic, divider connections and output power calculation →](docs/readout.md)
 
-The team completed schematic design and layout in Cadence Virtuoso, extracted parasitics with Quantus, and simulated the extracted circuit in HSPICE. The final report records a top-level DRC and LVS pass. The layout measures **780 × 334.75 µm**, about **0.261 mm²** excluding I/O pads.
+## Programming example
 
-With the rings still running, selecting the idle input reduced average simulated chip power from **5.09 mW to 2.93 mW** at TT. This **42.45% reduction** comes primarily from stopping the divider and output driver. A separate shutdown test verified that the selected output survived oscillator shutdown and restart at all three corners.
+To observe RO B under its heaviest programmed load, set `en_out2 en_out1 = 10` and pulse `strobe2`. Set `en_osc = 1` and `a1 a0 = 11`, then pulse `strobe1`. Once the circuit settles, the TT run gives **187.3330 MHz at RO B** and **5.8551 MHz at OUT**. The two 2-bit words have independent meanings.
 
-The simulations characterize switching conditions and terminal voltages. Measuring long-term degradation would require comparing frequency before and after a controlled stress interval.
+| Output select | RO B load | Source | SS (MHz) | TT (MHz) | FF (MHz) | TT OUT (MHz) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `00` | Any valid | Ground | — | — | — | Idle |
+| `01` | Any valid | RO A | 516.03 | 742.04 | 1,000.40 | 23.1925 |
+| `10` | `01` | RO B | 211.11 | 299.22 | 399.80 | 9.3487 |
+| `10` | `10` | RO B | 168.01 | 234.57 | 309.71 | 7.3345 |
+| `10` | `11` | RO B | 134.50 | 187.33 | 246.94 | 5.8551 |
+| `11` | Any valid | RO C | 16.44 | 22.50 | 28.15 | 0.7033 |
 
-## Explore the design
+SS, TT and FF denote slow, typical and fast transistor corners. The three center columns give internal frequencies. The last column comes from the simulated pad waveform. [All 15 frequency comparisons](results/frequencies.csv) · [Six transition comparisons](results/transitions.csv)
 
-- [Circuit design, layout details, and waveforms](docs/design.md)
-- [Test methods and interpretation](docs/verification.md)
-- [Transition times by corner](results/transitions.csv) and [all 279 scalar measurements](results/measurements.csv)
+## Physical implementation
 
-Run the following command with Python 3.9 or later to check the archived data and print the key results. It uses only the standard library.
+![Annotated floorplan with input paths, row logic, rings, capacitor array and output driver](docs/figures/floorplan.png)
+
+The active design spans **780 × 334.75 µm** excluding pads. The team report records a top-level DRC pass and LVS match. The [layout walkthrough](docs/layout.md) connects the floorplan to 841 extracted MOS instances and 269 intentional capacitor cells.
+
+## Check the results
+
+Run the standard-library Python script from the repository root with Python 3.9 or later.
 
 ```bash
 python3 scripts/check_results.py
 ```
 
+It checks the summary tables against [279 archived scalar measurements](results/measurements.csv). The [verification guide](docs/verification.md) covers the test stimuli, measurement windows, startup behavior, power and voltage probes. The [team report](docs/project-report.pdf) contains the original figures and design discussion.
 
-This portfolio includes the team report, selected figures, and simulation data. The design database, simulator decks, and process models are outside this edition.
+This public portfolio includes the team report, circuit figures and simulation data. It omits the native Cadence database, test decks and process models.
