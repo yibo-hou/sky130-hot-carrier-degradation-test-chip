@@ -1,0 +1,8 @@
+*.md text eol=lf
+*.py text eol=lf
+*.csv text eol=lf
+*.cir -text
+*.lis text eol=lf
+*.pdf binary
+*.png binary
+cadence/** -text -diff -merge
